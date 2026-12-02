@@ -20,7 +20,7 @@ on:
       job:
         description: Run only this job (a manual dispatch only; a push always builds everything)
         type: choice
-        options: [all, linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods]
+        options: [all, linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods, audit]
         default: all
 
 permissions:
@@ -788,11 +788,23 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # The repository audit from docs/next-steps.md: reject game data in what
+  # git tracks - disc trees, .xex/.iso/.xbe, XEX or ISO magic under an
+  # innocent name, a file past the size source reaches. Only git and the
+  # python3 every runner already has.
+  audit:
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'audit'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Audit tracked files
+        run: python3 tools/audit_repo.py
+
   # A release when VERSION names one that does not exist yet: a push to main
   # that raises VERSION publishes the installers as the
   # latest release.
   release:
-    needs: [linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods]
+    needs: [linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods, audit]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
