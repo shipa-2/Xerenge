@@ -20,7 +20,7 @@ on:
       job:
         description: Run only this job (a manual dispatch only; a push always builds everything)
         type: choice
-        options: [all, linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods]
+        options: [all, linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods, test]
         default: all
 
 permissions:
@@ -761,6 +761,30 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # The tests that carry no game: the aries codec the lobby speaks, and the
+  # runtime's heap-bounds checks - source-only, compiled and run on the
+  # runner in seconds. The lobby-server job compiles the same codec into the
+  # server; until now nothing in the repository ever executed it.
+  test:
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'test'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: aries codec
+        run: |
+          c++ -std=c++17 -O2 -Wall -Wextra -pthread -Irexglue/src \
+            rexglue/tests/aries_test.cpp rexglue/src/ealobby/aries.cpp \
+            -o "$RUNNER_TEMP/aries_test"
+          "$RUNNER_TEMP/aries_test"
+
+      - name: heap-bounds checks
+        run: |
+          c++ -std=c++17 -Wall -Wextra -IXerengeRuntime/src \
+            XerengeRuntime/tests/guest_heap_bounds.cpp \
+            -o "$RUNNER_TEMP/guest_heap_bounds_test"
+          "$RUNNER_TEMP/guest_heap_bounds_test"
+
   # The mods kept in rexglue/mods, each a zip of its folder - unzipped into the
   # installed game's game/mods/ (MODDING.md). Only text: what they need of the
   # game (a localisation's fonts) is made from the player's own copy.
@@ -792,7 +816,7 @@ jobs:
   # that raises VERSION publishes the installers as the
   # latest release.
   release:
-    needs: [linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods]
+    needs: [linux-amd64, win-amd64, uwp-amd64, android-arm64, macos-arm64, lobby-server, mods, test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
