@@ -827,7 +827,14 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           ls -la artifacts
-          cp docs/release-0.4.19.md notes.md
+          # The notes belong to the version being published: a hardcoded
+          # name would publish them for every VERSION that follows without
+          # anyone noticing - the file still exists, just two releases old.
+          if [ ! -f "docs/release-$VERSION.md" ]; then
+            echo "::error::docs/release-$VERSION.md does not exist for VERSION $VERSION"
+            exit 1
+          fi
+          cp "docs/release-$VERSION.md" notes.md
           gh release create "v$VERSION" --title "$VERSION" --latest --target "$GITHUB_SHA" \
             --notes-file notes.md \
             artifacts/Burnout_Revenge_Installer-x86_64.AppImage \
