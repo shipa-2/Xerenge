@@ -5601,7 +5601,8 @@ bool PlumeSecondTargetEnabled() {
 void PlumeDrawContext::UploadLayeredTexture(plume::RenderCommandList* list, uint64_t key,
                                             const rex::graphics::TextureInfo& info,
                                             const uint8_t* src, plume::RenderFormat host_format,
-                                            bool expand_r8, bool swap_bgra) {
+                                            bool expand_r8, bool swap_bgra,
+                                            memory::Memory* memory) {
   const rex::graphics::FormatInfo* fi = info.format_info();
   if (!fi || fi->block_width != 1 || fi->block_height != 1 || !device_ || !volume_set_) {
     return;
@@ -5631,20 +5632,50 @@ void PlumeDrawContext::UploadLayeredTexture(plume::RenderCommandList* list, uint
   std::vector<uint8_t> all;
   uint32_t row_texels = 0;
   uint32_t row_bytes = 0;
-  for (uint32_t layer = 0; layer < layers; ++layer) {
-    std::vector<uint8_t> pixels;
-    uint32_t rb = 0;
-    uint32_t rt = 0;
-    if (!UntileGuestTexture(info, src + slice_bytes * layer, &pixels, &rb, &rt, expand_r8) ||
-        pixels.empty()) {
-      return;
+  // The untile reads the guest's memory while the game's own threads may be
+  // writing it - the same race as the 2D path (#106, #118): a write landing
+  // inside the read tears the volume, and the tear is stored as canonical (the
+  // hash above matches from then on, nothing re-uploads, and a gradient table
+  // smears streaks over whatever samples it). The watch counts every write:
+  // read the count around the read and redo it when it moved. Re-arming
+  // first, so a write inside the retry is counted too.
+  const size_t source_size = slice_bytes * layers;
+  bool untiled = false;
+  for (int attempt = 0;; ++attempt) {
+    const uint64_t writes_before =
+        page_writes_ && memory ? PageWrites(info.memory.base_address, source_size) : 0;
+    all.clear();
+    row_texels = 0;
+    row_bytes = 0;
+    untiled = true;
+    for (uint32_t layer = 0; layer < layers; ++layer) {
+      std::vector<uint8_t> pixels;
+      uint32_t rb = 0;
+      uint32_t rt = 0;
+      if (!UntileGuestTexture(info, src + slice_bytes * layer, &pixels, &rb, &rt, expand_r8) ||
+          pixels.empty()) {
+        untiled = false;
+        break;
+      }
+      if (swap_bgra) {
+        SwizzleBgraToRgba(&pixels, height, rb);
+      }
+      row_bytes = rb;
+      row_texels = rt;
+      all.insert(all.end(), pixels.begin(), pixels.begin() + size_t(rb) * height);
     }
-    if (swap_bgra) {
-      SwizzleBgraToRgba(&pixels, height, rb);
+    if (!untiled || !page_writes_ || !memory || attempt == 3) {
+      break;
     }
-    row_bytes = rb;
-    row_texels = rt;
-    all.insert(all.end(), pixels.begin(), pixels.begin() + size_t(rb) * height);
+    const uint64_t writes_after = PageWrites(info.memory.base_address, source_size);
+    if (writes_after == writes_before) {
+      break;
+    }
+    memory->EnablePhysicalMemoryAccessCallbacks(info.memory.base_address,
+                                                uint32_t(source_size), true, false);
+  }
+  if (!untiled) {
+    return;
   }
   // A cube of colours, n x n x n: the colour grading table the frame's last
   // pass looks every pixel up in - the yellow cast. Softened, or taken out,
@@ -7391,7 +7422,8 @@ void PlumeDrawContext::BindGuestTextures(plume::RenderCommandList* list,
         TextureBindPhase(2, texture_bind_mark);
         UploadLayeredTexture(list, key, info, src, host_format, expand_r8,
                              layered_fmt == TextureFormat::k_8_8_8_8 ||
-                                 layered_fmt == TextureFormat::k_8_8_8_8_A);
+                                 layered_fmt == TextureFormat::k_8_8_8_8_A,
+                             memory);
         TextureBindPhase(2, texture_bind_mark);
       }
       TextureBindPhase(1, texture_bind_mark);

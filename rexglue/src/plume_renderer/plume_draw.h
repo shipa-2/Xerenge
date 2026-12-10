@@ -984,7 +984,8 @@ class PlumeDrawContext {
   uint32_t next_layered_index_ = 1;
   void UploadLayeredTexture(plume::RenderCommandList* list, uint64_t key,
                             const rex::graphics::TextureInfo& info, const uint8_t* src,
-                            plume::RenderFormat host_format, bool expand_r8, bool swap_bgra);
+                            plume::RenderFormat host_format, bool expand_r8, bool swap_bgra,
+                            memory::Memory* memory);
   // Descriptor set 2: cube maps. Every slot holds a black cube until a copy
   // fills one - sampling the 2D set's views as cubes read garbage, which is
   // what the car's reflections were.
