@@ -1,0 +1,295 @@
+diff --git a/src/kernel/xam/xam_input.cpp b/src/kernel/xam/xam_input.cpp
+index 76b75cd..d62f56b 100644
+--- a/src/kernel/xam/xam_input.cpp
++++ b/src/kernel/xam/xam_input.cpp
+@@ -11,13 +11,20 @@
+ 
+ #include <atomic>
+ #include <chrono>
++#include <cmath>
++#include <cstring>
+ #include <cstdio>
+ #include <cstdlib>
++#include <filesystem>
+ #include <fstream>
+ #include <mutex>
+ #include <string>
+ #include <vector>
+ 
++#if defined(_WIN32)
++#include <windows.h>
++#endif
++
+ #include <rex/kernel/xam/pad.h>
+ #include <rex/input/input.h>
+ #include <rex/input/input_system.h>
+@@ -41,6 +48,196 @@ using rex::input::X_INPUT_KEYSTROKE;
+ using rex::input::X_INPUT_STATE;
+ using rex::input::X_INPUT_VIBRATION;
+ 
++#if defined(_WIN32)
++namespace {
++float CrashExtraSeconds() {
++  wchar_t path[32768];
++  const DWORD length = GetModuleFileNameW(nullptr, path, DWORD(std::size(path)));
++  if (!length || length >= std::size(path)) return 10.0f;
++  const auto conf = std::filesystem::path(path).parent_path().parent_path() / "xerenge.conf";
++  std::ifstream in(conf);
++  std::string line;
++  while (std::getline(in, line)) {
++    const auto begin = line.find_first_not_of(" \t\r");
++    if (begin == std::string::npos || line[begin] == '#') continue;
++    const auto equals = line.find('=', begin);
++    if (equals == std::string::npos) continue;
++    const auto end = line.find_last_not_of(" \t", equals - 1);
++    if (end == std::string::npos || line.substr(begin, end - begin + 1) != "crash_extra_seconds") continue;
++    const char* value = line.c_str() + equals + 1;
++    char* tail = nullptr;
++    const float seconds = std::strtof(value, &tail);
++    while (*tail == ' ' || *tail == '\t' || *tail == '\r') ++tail;
++    if (tail != value && (*tail == '\0' || *tail == '#') && std::isfinite(seconds) && seconds > 0 && seconds <= 600)
++      return seconds;
++    REXKRNL_WARN("crash extra time: invalid configuration; using 10 seconds");
++    return 10.0f;
++  }
++  return 10.0f;
++}
++
++bool GuestWord(uint8_t* base, uint32_t address, uint32_t& value, bool write = false) {
++  if (address > 0xFFFFFFFCu) return false;
++  auto* p = base + address;
++  MEMORY_BASIC_INFORMATION info{};
++  if (!VirtualQuery(p, &info, sizeof(info)) || info.State != MEM_COMMIT ||
++      (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
++      uintptr_t(p) + 4 > uintptr_t(info.BaseAddress) + info.RegionSize) return false;
++  const DWORD protection = info.Protect & 0xff;
++  if (write && protection != PAGE_READWRITE && protection != PAGE_WRITECOPY &&
++      protection != PAGE_EXECUTE_READWRITE && protection != PAGE_EXECUTE_WRITECOPY) return false;
++  if (write) { const uint32_t raw = __builtin_bswap32(value); std::memcpy(p, &raw, 4); }
++  else { uint32_t raw; std::memcpy(&raw, p, 4); value = __builtin_bswap32(raw); }
++  return true;
++}
++
++void ExtendCrashDeadline() {
++  auto* memory = REX_KERNEL_MEMORY();
++  if (!memory) return;
++  auto* base = memory->virtual_membase();
++  uint32_t root, object, vtable, getter, deadline_bits, clock_bits;
++  if (!GuestWord(base, 0x828ba538, root) || root < 0x10000 || root > 0xFFFFFFFBu ||
++      !GuestWord(base, root + 4, object) || object < 0x10000 || object > 0xFFFFF52Bu ||
++      !GuestWord(base, object, vtable) || vtable != 0x82014870 ||
++      !GuestWord(base, vtable + 376, getter) || getter != 0x82127a98 ||
++      !GuestWord(base, object + 2772, deadline_bits) || !GuestWord(base, 0x82ab6fa4, clock_bits)) return;
++  float deadline, clock;
++  std::memcpy(&deadline, &deadline_bits, 4);
++  std::memcpy(&clock, &clock_bits, 4);
++  const float remaining = deadline - clock;
++  // Only act on a running deadline, never on an uninitialized or stale one.
++  if (!std::isfinite(remaining) || remaining <= 0.0f || remaining > 600.0f) return;
++  const float extra = CrashExtraSeconds();
++  deadline += extra;
++  if (!std::isfinite(deadline)) return;
++  std::memcpy(&deadline_bits, &deadline, 4);
++  if (GuestWord(base, object + 2772, deadline_bits, true))
++    REXKRNL_INFO("crash extra time: added {} seconds", extra);
++}
++
++void FreezeRoadRageTimer(bool enabled) {
++  static uint32_t tracked_event = 0;
++  static float last_clock = 0.0f;
++  auto* memory = enabled ? REX_KERNEL_MEMORY() : nullptr;
++  if (!memory) {
++    tracked_event = 0;
++    return;
++  }
++
++  auto* base = memory->virtual_membase();
++  uint32_t root, object, vtable, getter, started, deadline_bits, clock_bits;
++  if (!GuestWord(base, 0x828ba538, root) || root < 0x10000 || root > 0xfffffff8u ||
++      !GuestWord(base, root + 4, object) || object < 0x10000 || object > 0xfffff3c0u ||
++      !GuestWord(base, object, vtable) || vtable != 0x82014ca0 ||
++      !GuestWord(base, vtable + 376, getter) || getter != 0x8212de50 ||
++      !GuestWord(base, object + 3132, started) || (started >> 24) != 1 ||
++      !GuestWord(base, object + 3056, deadline_bits) ||
++      !GuestWord(base, 0x82ab6fa4, clock_bits)) {
++    tracked_event = 0;
++    return;
++  }
++
++  float clock, deadline;
++  std::memcpy(&clock, &clock_bits, 4);
++  std::memcpy(&deadline, &deadline_bits, 4);
++  const float remaining = deadline - clock;
++  if (!std::isfinite(remaining) || remaining <= 0.0f || remaining > 600.0f) {
++    tracked_event = 0;
++    return;
++  }
++
++  const float delta = clock - last_clock;
++  last_clock = clock;
++  const bool same_event = tracked_event == object;
++  tracked_event = object;
++  if (!same_event || delta <= 0.0f || delta > 1.0f) return;
++
++  // The Road Rage getter returns deadline - race clock. Move the deadline
++  // with the clock so the rest of the race and time bonuses still work.
++  deadline += delta;
++  std::memcpy(&deadline_bits, &deadline, 4);
++  GuestWord(base, object + 3056, deadline_bits, true);
++}
++
++void FreezePreviewTimer(bool enabled) {
++  static bool tracking = false;
++  static float last_clock = 0.0f;
++  if (!enabled) { tracking = false; return; }
++  auto* memory = REX_KERNEL_MEMORY();
++  if (!memory) { tracking = false; return; }
++  auto* base = memory->virtual_membase();
++  uint32_t root, object, vtable, state, clock_bits, start_bits;
++  if (!GuestWord(base, 0x828ba538, root) || root < 0x10000 || root > 0xFFFFFFFBu ||
++      !GuestWord(base, root + 4, object) || object < 0x10000 ||
++      !GuestWord(base, object, vtable) || vtable != 0x820150d0 ||
++      !GuestWord(base, 0x82ce3500, state) || state != 2 ||
++      !GuestWord(base, 0x82ab6fa4, clock_bits) ||
++      !GuestWord(base, 0x82ce3504, start_bits)) { tracking = false; return; }
++  float clock, start;
++  std::memcpy(&clock, &clock_bits, 4);
++  std::memcpy(&start, &start_bits, 4);
++  if (!std::isfinite(clock) || !std::isfinite(start)) { tracking = false; return; }
++  const float delta = clock - last_clock;
++  last_clock = clock;
++  if (!tracking || delta < 0.0f || delta > 1.0f) { tracking = true; return; }
++  // Event elapsed time is clock - start. Shift the start with the clock so
++  // event timing stops while physics and other game systems keep advancing.
++  if (delta > 0.0f) {
++    start += delta;
++    std::memcpy(&start_bits, &start, 4);
++    GuestWord(base, 0x82ce3504, start_bits, true);
++  }
++}
++
++void LockCrashbreakerCharge(bool b_pressed, bool instant_charge) {
++  static bool trigger_requested = false;
++  static bool instant_applied = false;
++  auto* memory = REX_KERNEL_MEMORY();
++  if (!memory) return;
++  auto* base = memory->virtual_membase();
++  uint32_t active, maximum_bits, charge_bits;
++  // This flag is set by the game's crashbreaker sequence after the bar first
++  // fills, and cleared when the explosion fires. Leave initial charging alone.
++  if (!GuestWord(base, 0x82ce34d0, active)) return;
++  if ((active & 0xff) != 1) {
++    trigger_requested = false;
++    if (!GuestWord(base, 0x82ce346c, maximum_bits) ||
++        !GuestWord(base, 0x82ce3470, charge_bits)) return;
++    float maximum, charge;
++    std::memcpy(&maximum, &maximum_bits, 4);
++    std::memcpy(&charge, &charge_bits, 4);
++    if (!std::isfinite(maximum) || maximum < 1.0f || maximum > 100000.0f ||
++        !std::isfinite(charge) || charge < 0.0f || charge > maximum * 1.1f) return;
++    if (charge <= 0.0f) instant_applied = false;
++    // Only fill a bar that has begun charging. A full bar is needed for the
++    // game to enter the prompt; the existing lock takes over once it does.
++    if (instant_charge && !instant_applied && charge > 0.0f && charge < maximum) {
++      uint32_t root, object, vtable;
++      if (!GuestWord(base, 0x828ba538, root) || root < 0x10000 || root > 0xFFFFFFFBu ||
++          !GuestWord(base, root + 4, object) || object < 0x10000 ||
++          !GuestWord(base, object, vtable) || vtable != 0x82014870) return;
++      std::memcpy(&charge_bits, &maximum, 4);
++      if (GuestWord(base, 0x82ce3470, charge_bits, true)) instant_applied = true;
++    }
++    return;
++  }
++  if (!GuestWord(base, 0x82ce346c, maximum_bits) ||
++      !GuestWord(base, 0x82ce3470, charge_bits)) return;
++  float maximum, charge;
++  std::memcpy(&maximum, &maximum_bits, 4);
++  std::memcpy(&charge, &charge_bits, 4);
++  if (!std::isfinite(maximum) || maximum < 1.0f || maximum > 100000.0f ||
++      !std::isfinite(charge) || charge < 0.0f || charge > maximum * 1.1f) return;
++  // Pressing B lets the bar reach full and trigger the explosion. Keep it full
++  // until the sequence ends, even if B is released before the next game step.
++  if (b_pressed) trigger_requested = true;
++  const float target = maximum * (trigger_requested ? 1.0f : 0.9999f);
++  std::memcpy(&charge_bits, &target, 4);
++  GuestWord(base, 0x82ce3470, charge_bits, true);
++}
++}  // namespace
++#endif
++
+ constexpr uint32_t XINPUT_FLAG_GAMEPAD = 0x01;
+ constexpr uint32_t XINPUT_FLAG_ANY_USER = 1 << 30;
+ 
+@@ -377,6 +574,62 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
+     input_state->gamepad.right_trigger = right;
+   }
+   if (result == X_ERROR_SUCCESS && input_state) {
++#if defined(_WIN32)
++    // Numpad 5 toggles B turbo while the game window is focused. Keep this
++    // in the guest input path so no additional virtual controller is needed.
++    if (actual_user_index == 0) {
++      static bool enabled = false;
++      static bool key_was_down = false;
++      static bool extra_key_was_down = false;
++      static bool instant_charge = false;
++      static bool instant_key_was_down = false;
++      static bool freeze_road_rage = false;
++      static bool road_rage_key_was_down = false;
++      static bool freeze_preview = false;
++      static bool freeze_key_was_down = false;
++      DWORD foreground_pid = 0;
++      GetWindowThreadProcessId(GetForegroundWindow(), &foreground_pid);
++      const bool focused = foreground_pid == GetCurrentProcessId();
++      const bool road_rage_down = focused && (GetAsyncKeyState(VK_NUMPAD7) & 0x8000);
++      if (road_rage_down && !road_rage_key_was_down) {
++        freeze_road_rage = !freeze_road_rage;
++        REXKRNL_INFO("Road Rage timer freeze: {}", freeze_road_rage ? "on" : "off");
++      }
++      road_rage_key_was_down = road_rage_down;
++      FreezeRoadRageTimer(freeze_road_rage);
++      const bool freeze_down = focused && (GetAsyncKeyState(VK_NUMPAD8) & 0x8000);
++      if (freeze_down && !freeze_key_was_down) {
++        freeze_preview = !freeze_preview;
++        REXKRNL_INFO("Preview timer freeze: {}", freeze_preview ? "on" : "off");
++      }
++      freeze_key_was_down = freeze_down;
++      FreezePreviewTimer(freeze_preview);
++      const bool instant_down = focused && (GetAsyncKeyState(VK_NUMPAD9) & 0x8000);
++      if (instant_down && !instant_key_was_down) {
++        instant_charge = !instant_charge;
++        REXKRNL_INFO("instant crashbreaker charge: {}", instant_charge ? "on" : "off");
++      }
++      instant_key_was_down = instant_down;
++      LockCrashbreakerCharge((uint16_t(input_state->gamepad.buttons) & 0x2000) != 0,
++                             instant_charge && focused);
++      const bool key_down = focused && (GetAsyncKeyState(VK_NUMPAD5) & 0x8000);
++      if (key_down && !key_was_down) {
++        enabled = !enabled;
++        REXKRNL_INFO("B turbo: {}", enabled ? "on" : "off");
++      }
++      key_was_down = key_down;
++      const bool extra_down = focused && (GetAsyncKeyState(VK_NUMPAD6) & 0x8000);
++      if (extra_down && !extra_key_was_down) ExtendCrashDeadline();
++      extra_key_was_down = extra_down;
++      if (enabled && focused) {
++        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++            std::chrono::steady_clock::now().time_since_epoch()).count();
++        uint16_t buttons = input_state->gamepad.buttons;
++        buttons = (ms / 35) % 2 ? (buttons | 0x2000) : (buttons & ~0x2000);
++        input_state->gamepad.buttons = buttons;
++      }
++    }
++#endif
+     const uint64_t poll = PadPollIndex();
+     // Live input takes over whenever there is any. A replay that cannot be
+     // interrupted is only good for reaching a known screen; being able to take
+@@ -414,6 +667,9 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
+       CapturePad(input_state->gamepad, poll);
+       return X_ERROR_SUCCESS;
+     }
++    // A turbo release can leave the entire pad neutral. Stamp that transition
++    // too, otherwise the title can miss the release and treat B as held.
++    StampReplayPacketNumber(&*input_state);
+     CapturePad(input_state->gamepad, poll);
+   }
+   return result;
