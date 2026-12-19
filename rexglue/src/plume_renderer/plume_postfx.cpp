@@ -36,11 +36,16 @@ float ClampStrength(float strength) {
 struct LiveSettings {
   std::atomic<uint32_t> aa;
   std::atomic<float> sharpen;
+  std::atomic<float> hud_opacity;
 
   LiveSettings() {
     aa = uint32_t(AntiAliasingFromName(std::getenv("XERENGE_AA")));
     const char* sharpen_text = std::getenv("XERENGE_SHARPEN");
     sharpen = sharpen_text != nullptr ? ClampStrength(std::strtof(sharpen_text, nullptr)) : 0.0f;
+    const char* opacity_text = std::getenv("XERENGE_HUD_OPACITY");
+    const float percent =
+        opacity_text != nullptr ? std::strtof(opacity_text, nullptr) : 100.0f;
+    hud_opacity = percent >= 0.0f ? std::min(percent / 100.0f, 1.0f) : 1.0f;
   }
 };
 
@@ -110,6 +115,15 @@ void SetSharpening(float strength) {
   Live().sharpen.store(ClampStrength(strength), std::memory_order_relaxed);
 }
 
+float GetHudOpacity() {
+  return Live().hud_opacity.load(std::memory_order_relaxed);
+}
+
+void SetHudOpacity(float opacity) {
+  const float clamped = opacity >= 0.0f ? std::min(opacity, 1.0f) : 1.0f;
+  Live().hud_opacity.store(clamped, std::memory_order_relaxed);
+}
+
 PlumePostFx::Settings PlumePostFx::Settings::Current() {
   // A choice made in the game's menu (Driver Details > Special Features), which
   // the game publishes beside its frame clock (game_timing.cpp): taken when it changes.
@@ -122,10 +136,12 @@ PlumePostFx::Settings PlumePostFx::Settings::Current() {
       int32_t menu_anti_aliasing;
       float menu_sharpening;
       int32_t menu_bloom;
+      float menu_hud_opacity;
     } clock{};
     clock.menu_anti_aliasing = -1;
     clock.menu_sharpening = -1.0f;
     clock.menu_bloom = -1;
+    clock.menu_hud_opacity = -1.0f;
     provider(&clock, sizeof(clock));
     static int32_t taken = -1;
     if (clock.menu_anti_aliasing >= 0 && clock.menu_anti_aliasing != taken) {
@@ -139,6 +155,9 @@ PlumePostFx::Settings PlumePostFx::Settings::Current() {
     }
     if (clock.menu_bloom >= 0) {
       BloomOffFlag().store(clock.menu_bloom == 0, std::memory_order_relaxed);
+    }
+    if (clock.menu_hud_opacity >= 0.0f) {
+      SetHudOpacity(clock.menu_hud_opacity);
     }
   }
   Settings settings;

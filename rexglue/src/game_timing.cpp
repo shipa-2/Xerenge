@@ -71,6 +71,8 @@ struct FrameClock {
   float menu_sharpening = -1.0f;
   // And the bloom: 1 on, 0 off, -1 unchanged.
   int32_t menu_bloom = -1;
+  // And the HUD opacity from the settings menu, 0 to 1, -1 while unchanged.
+  float menu_hud_opacity = -1.0f;
   // And a picture to lay over the shown frame (achievement_toast.cpp): straight
   // RGBA at its size for a 1080-line window, a generation that changes with each
   // new one, and how opaque it is now (0: none shown).
@@ -352,4 +354,8 @@ void XerengeSetMenuSharpening(float strength) {
 
 void XerengeSetMenuBloomFlag(bool on) {
   g_clock.menu_bloom = on ? 1 : 0;
+}
+
+void XerengeSetMenuHudOpacity(float opacity) {
+  g_clock.menu_hud_opacity = opacity;
 }

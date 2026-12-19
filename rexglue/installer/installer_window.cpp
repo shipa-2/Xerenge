@@ -27,6 +27,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QProgressBar>
+#include <QSlider>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
@@ -516,6 +517,24 @@ InstallerWindow::InstallerWindow(QWidget* parent) : QWidget(parent) {
                                 "smaller render size takes. Costs a weak GPU very little."));
   sharpen_row->addWidget(sharpen_combo_, 1);
   hacks_layout->addLayout(sharpen_row);
+  auto* hud_opacity_row = new QHBoxLayout;
+  hud_opacity_row->addWidget(new QLabel(tr("HUD opacity")));
+  hud_opacity_slider_ = new QSlider(Qt::Horizontal);
+  hud_opacity_slider_->setRange(0, 100);
+  hud_opacity_slider_->setSingleStep(5);
+  hud_opacity_slider_->setPageStep(10);
+  hud_opacity_slider_->setTickInterval(10);
+  hud_opacity_slider_->setValue(100);
+  hud_opacity_slider_->setToolTip(
+      tr("How visible the race HUD (speedometer, boost bar, rating) is, 0 to 100 percent. "
+         "Turning it down reduces the burn-in risk on an OLED screen; menus stay fully visible."));
+  hud_opacity_value_ = new QLabel(tr("%1%").arg(hud_opacity_slider_->value()));
+  connect(hud_opacity_slider_, &QSlider::valueChanged, this, [this](int value) {
+    hud_opacity_value_->setText(tr("%1%").arg(value));
+  });
+  hud_opacity_row->addWidget(hud_opacity_slider_, 1);
+  hud_opacity_row->addWidget(hud_opacity_value_);
+  hacks_layout->addLayout(hud_opacity_row);
   auto* power_row = new QHBoxLayout;
   power_row->addWidget(new QLabel(tr("Power mode")));
   power_combo_ = new QComboBox;
@@ -856,6 +875,7 @@ void InstallerWindow::LoadSettings(const QString& path) {
   if (values.contains("menu_video")) {
     menu_video_ = values.value("menu_video");
   }
+  hud_opacity_slider_->setValue(values.value("hud_opacity", "100").toInt());
   if (values.contains("music_dir")) {
     music_dir_ = values.value("music_dir");
   }
@@ -977,6 +997,8 @@ void InstallerWindow::StartInstall() {
         << "# Anti-aliasing: off, fxaa or smaa; sharpening: 0 (off) to 1\n"
         << "aa = " << aa_combo_->currentData().toString() << "\n"
         << "sharpen = " << sharpen_combo_->currentData().toString() << "\n"
+        << "# How visible the race HUD is, 0 to 100 percent (lower helps against OLED burn-in)\n"
+        << "hud_opacity = " << hud_opacity_slider_->value() << "\n"
         << "# How the game waits for each frame: stock, or performance (a steadier 60 fps,\n"
         << "# more power), which spins the last spin_lead_ms (0 to 16) before it\n"
         << "power_mode = " << power_combo_->currentData().toString() << "\n"

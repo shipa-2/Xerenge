@@ -23,6 +23,7 @@ struct Clock {
   int32_t menu_anti_aliasing;
   float menu_sharpening;
   int32_t menu_bloom;
+  float menu_hud_opacity;
   const uint8_t* overlay_pixels;
   uint32_t overlay_width, overlay_height, overlay_generation;
   float overlay_opacity;

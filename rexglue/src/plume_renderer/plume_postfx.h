@@ -35,6 +35,10 @@ void SetAntiAliasing(AntiAliasing mode);
 // 0 (off) to 1 (the strongest sharpening); values outside are clamped.
 float GetSharpening();
 void SetSharpening(float strength);
+// The race HUD's opacity, 0 to 1 (XERENGE_HUD_OPACITY is 0..100 percent).
+// Multiplies the interface objects' vertex alpha (plume_draw.cpp).
+float GetHudOpacity();
+void SetHudOpacity(float opacity);
 // Whether the bloom is off: the shaders then take the bloom term from the pixel
 // itself (plume_draw.cpp). XERENGE_NO_BLOOM at the start, then as the game's menus
 // set it (read with the frame clock, in Settings::Current).

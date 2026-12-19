@@ -29,6 +29,7 @@ void XerengeSetMenuAntiAliasing(int32_t mode);
 void XerengeSetMenuSharpening(float strength);
 void XerengeSetMenuBloom(bool on);
 void XerengeSetMenuMotionBlur(bool on);
+void XerengeSetMenuHudOpacity(float opacity);
 
 namespace xerenge::settings {
 namespace {
@@ -235,6 +236,22 @@ const std::vector<Setting>& Settings() {
     speed.live = [](int option) { units::SetKilometres(option == 1); };
     speed.running = [] { return units::KilometresShown() ? 1 : 0; };
     s.push_back(speed);
+    // Dim or hide the race HUD (OLED burn-in, #130), at once without a
+    // restart; menus keep their full opacity.
+    Setting hud_opacity{29, kGraphics, "HUD OPACITY", "hud_opacity",
+                        {{"0%", "0"}, {"25%", "25"}, {"50%", "50"}, {"75%", "75"}, {"100%", "100"}},
+                        4};
+    hud_opacity.restart = false;
+    hud_opacity.live = [](int option) { XerengeSetMenuHudOpacity(option * 0.25f); };
+    hud_opacity.running = [] {
+      static const int initial = [] {
+        const char* text = std::getenv("XERENGE_HUD_OPACITY");
+        const float percent = text != nullptr ? std::strtof(text, nullptr) : 100.0f;
+        return percent < 12.5f ? 0 : percent < 37.5f ? 1 : percent < 62.5f ? 2 : percent < 87.5f ? 3 : 4;
+      }();
+      return initial;
+    };
+    s.push_back(hud_opacity);
 
     // The frame rates: 30 is fps_30, 120 frame_generation (for the race and
     // Crash mode alike), Crash mode's 60 crash_interpolation.

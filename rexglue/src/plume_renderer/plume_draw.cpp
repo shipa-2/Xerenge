@@ -4779,7 +4779,11 @@ uint32_t PlumeDrawContext::FillVertices(const GuestDrawSnapshot& snap, memory::M
   uint64_t index_hash = 0;
   // Cached vertices are kept in the layout of the title's own pipeline for the
   // shader; a draw falling back to another pipeline neither stores nor uses them.
-  if (!passthrough && memory && fill_layout_mask_ == TitleVertexLayout(snap.vs_hash)) {
+  // A dimmed interface draw must neither read a cached full-alpha mesh nor
+  // store one (the slider moves live); interface draws are inline anyway.
+  const bool dim_interface = snap.interface_object != 0 && GetHudOpacity() < 1.0f;
+  if (!dim_interface && !passthrough && memory &&
+      fill_layout_mask_ == TitleVertexLayout(snap.vs_hash)) {
     MeshCheck check;
     if (auto found = mesh_checks_.find(&snap); found != mesh_checks_.end()) {
       check = found->second;
@@ -5296,6 +5300,15 @@ uint32_t PlumeDrawContext::FillVertices(const GuestDrawSnapshot& snap, memory::M
           dst[17 * 4 + 2] = 1.0f;
           dst[17 * 4 + 3] = 1.0f;
         }
+      }
+    }
+    // The HUD opacity slider (XERENGE_HUD_OPACITY, #130): fade the in-game
+    // interface objects' vertex alpha after the tint above is resolved. The
+    // cache is bypassed for dimmed draws (see cache_eligible above).
+    if (dim_interface) {
+      const float opacity = GetHudOpacity();
+      for (uint32_t vi = 0; vi < draw_count; ++vi) {
+        vert(vi)[17 * 4 + 3] *= opacity;
       }
     }
     static uint32_t tint_logs = 0;

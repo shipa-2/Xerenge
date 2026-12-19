@@ -201,6 +201,7 @@ std::vector<std::string> Prepare(const std::filesystem::path& dir, const Config&
   if (conf.Has("colour_grade")) Env("XERENGE_COLOUR_GRADE", conf.Get("colour_grade"));
   if (conf.Has("aa")) Env("XERENGE_AA", conf.Get("aa"));
   if (conf.Has("sharpen")) Env("XERENGE_SHARPEN", conf.Get("sharpen"));
+  Env("XERENGE_HUD_OPACITY", conf.Has("hud_opacity") ? conf.Get("hud_opacity") : "100");
   if (conf.Has("brightness")) Env("XERENGE_BRIGHTNESS", conf.Get("brightness"));
   if (conf.Has("shadow_lift")) Env("XERENGE_SHADOW_LIFT", conf.Get("shadow_lift"));
   if (conf.Has("power_mode")) Env("XERENGE_POWER_MODE", conf.Get("power_mode"));

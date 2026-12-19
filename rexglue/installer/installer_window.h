@@ -15,6 +15,7 @@ class QLineEdit;
 class QProcess;
 class QProgressBar;
 class QPushButton;
+class QSlider;
 
 // Installs Burnout Revenge from a disc image: checks the image against the
 // retail release and extracts it, copies the game that came built with the
@@ -107,6 +108,8 @@ class InstallerWindow : public QWidget {
   QComboBox* grade_combo_ = nullptr;
   QComboBox* aa_combo_ = nullptr;
   QComboBox* sharpen_combo_ = nullptr;
+  QSlider* hud_opacity_slider_ = nullptr;
+  QLabel* hud_opacity_value_ = nullptr;
   QComboBox* power_combo_ = nullptr;
   // Performance power mode's spin before each vblank, in ms; edited in the
   // conf only, kept by an update.
